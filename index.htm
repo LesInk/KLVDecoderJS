@@ -1,0 +1,88 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>MISB 0601 KLV Decoder</title>
+  <style>
+    body { font-family: monospace; background:#111; color:#eee; }
+    #out { white-space: pre; background:#222; padding:1em; border-radius:8px; }
+  </style>
+</head>
+<body>
+<div style="margin-bottom:12px; font-family:system-ui,Segoe UI,Arial; color:#eee;">
+  <label for="hexIn" style="display:block; margin:6px 0 4px;">Paste KLV bytes (hex, any separators):</label>
+  <textarea id="hexIn" rows="4" style="width:100%; font-family:monospace; background:#1a1a1a; color:#e6e6e6; border:1px solid #444; border-radius:6px; padding:8px;">02 08 00 00 00 00 07 5B CD 15 03 07 4D 49 53 53 49 4F 4E 04 06 54 41 49 4C 30 31 05 02 27 10 0D 04 00 00 00 6F 0E 04 FF FF FF 22 0F 02 05 DC 01 02 9F E6</textarea>
+  <div style="display:flex; gap:10px; align-items:center; margin:8px 0 8px;">
+    <button id="btnDecode" style="padding:8px 14px; border-radius:8px; border:1px solid #555; background:#2a2a2a; color:#eee; cursor:pointer;">Decode</button>
+    <label style="display:inline-flex; gap:6px; align-items:center;">
+      <input type="checkbox" id="strictBer" checked>
+      <span>Strict BER length checks</span>
+    </label>
+  </div>
+</div>
+
+<canvas id="canvas" width="1000" height="420" style="border:1px solid #444; background:#000; width:100%; max-width:1000px; display:block;"></canvas>
+<pre id="out" style="white-space:pre-wrap"></pre>
+
+<script>
+function leftPad3(n){ n=String(n); return (n.length===1?'  '+n:(n.length===2?' '+n:n)); }
+function hexToBytes(hex){ var clean=(hex||'').replace(/[^0-9a-fA-F]/g,''); if(clean.length%2){ throw new Error('Odd hex length'); } var out=new Uint8Array(clean.length/2); for(var i=0;i<out.length;i++){ out[i]=parseInt(clean.substr(i*2,2),16); } return out; }
+function byteToHex(b){ var s=b.toString(16); return (s.length===1?'0'+s:s); }
+function bytesToHex(bytes){ var a=[]; for(var i=0;i<bytes.length;i++){ a.push(byteToHex(bytes[i])); } return a.join(' '); }
+function readUIntBE(bytes){ var v=0; for(var i=0;i<bytes.length;i++){ v=v*256 + bytes[i]; } return v; }
+function readIntBE(bytes){ if(bytes.length===0) return 0; if(bytes.length<=4){ var v=readUIntBE(bytes); var bits=bytes.length*8; var sign=1<<(bits-1); return (v & sign)? v - Math.pow(2,bits) : v; } return readUIntBE(bytes); }
+function berLength(view,off,strict){ if(strict===void 0) strict=true; if(off>=view.length) throw new Error('BER len at EOF'); var first=view[off]; if((first&0x80)===0) return {length:first,size:1}; var n=first&0x7f; if(n===0){ if(strict) throw new Error('Indefinite BER len'); else return {length:0,size:1}; } if(off+n>=view.length) throw new Error('BER len past buffer'); var len=0; for(var i=1;i<=n;i++){ len=(len<<8)|view[off+i]; } return {length:len,size:1+n}; }
+
+var TAG_NAMES=(function(){ var N=[]; function S(id,name){ N[id]=name; }
+S(1,'Checksum'); S(2,'UNIX Time microseconds'); S(3,'Mission ID'); S(4,'Platform Tail Number'); S(5,'Platform Heading Angle'); S(6,'Platform Pitch Angle'); S(7,'Platform Roll Angle'); S(8,'Platform True Airspeed'); S(9,'Platform Indicated Airspeed'); S(10,'Platform Designation'); S(11,'Image Source Sensor'); S(12,'Image Coordinate System'); S(13,'Sensor Relative Azimuth'); S(14,'Sensor Relative Elevation'); S(15,'Sensor Relative Roll'); S(16,'Slant Range'); S(17,'Target Width'); S(18,'Frame Center Latitude'); S(19,'Frame Center Longitude'); S(20,'Frame Center Elevation'); S(21,'Offset Corner Latitude Point 1'); S(22,'Offset Corner Longitude Point 1'); S(23,'Offset Corner Latitude Point 2'); S(24,'Offset Corner Longitude Point 2'); S(25,'Offset Corner Latitude Point 3'); S(26,'Offset Corner Longitude Point 3'); S(27,'Offset Corner Latitude Point 4'); S(28,'Offset Corner Longitude Point 4'); S(29,'ICV'); S(30,'Sensor Latitude'); S(31,'Sensor Longitude'); S(32,'Sensor True Altitude'); S(33,'Sensor Horizontal FOV'); S(34,'Sensor Vertical FOV'); S(35,'Sensor Relative Roll alias'); S(36,'Platform Ground Speed'); S(37,'Ground Range'); S(38,'Platform Fuel Remaining'); S(39,'Platform Call Sign'); S(40,'Weapon Load'); S(41,'Weapon Firing Status'); S(42,'Laser PRF Code'); S(43,'Sensor FOV Name'); S(44,'Platform Magnetic Heading'); S(45,'UAS Datalink LS Version'); S(46,'Target Location Latitude'); S(47,'Target Location Longitude'); S(48,'Target Location Elevation'); S(49,'Target Track Gate Width'); S(50,'Target Track Gate Height'); S(51,'Target Error Estimate CE90'); S(52,'Target Error Estimate LE90'); S(53,'Generic Flag Data 01'); S(54,'Security Local Set'); S(55,'Differential Pressure'); S(56,'Platform Angle of Attack'); S(57,'Platform Vertical Speed'); S(58,'Platform Side Slip Angle'); S(59,'Airfield Barometric Pressure'); S(60,'Ambient Pressure'); S(61,'Pressure Altitude'); S(62,'GPS Altitude'); S(63,'GPS HDOP'); S(64,'GPS VDOP'); S(65,'GPS SNR'); S(66,'UAS LDS Version Number'); S(67,'Video Data Rate'); S(68,'Sensor Ellipsoid Height'); S(69,'Alternate Platform Latitude'); S(70,'Alternate Platform Longitude'); S(71,'Alternate Platform Altitude'); S(72,'Alternate Platform Name'); S(73,'Alternate Platform Heading'); S(74,'Event Local Set'); S(75,'Operational Mode'); S(76,'Frame Rate'); S(77,'Metadata Performance Indication'); S(78,'MIIS Core Identifier'); S(79,'SAR Motion Imagery Metadata Set'); S(80,'Target ID'); S(81,'Antenna Azimuth'); S(82,'Antenna Elevation'); S(83,'Antenna Polarization'); S(84,'Range to Target'); S(85,'Range Rate'); S(86,'Image Derived Height'); S(87,'Security Errors'); S(88,'Differential GPS Data'); S(89,'Platform Course Angle'); S(90,'Altitude AGL'); S(91,'Radar Altimeter'); S(92,'Control Command'); S(93,'Control Command Verification'); S(94,'Airbase Locations'); S(95,'Takeoff Time'); S(96,'Transmission Frequency'); S(97,'Onboard MI Storage Percent Full'); S(98,'Active Wavelength List'); S(99,'Country Codes'); S(100,'Number of Navs'); S(101,'Waypoint List'); S(102,'Object Local Set'); S(103,'VMTI Local Set'); S(104,'Sensor Ellipsoid Height Ext'); S(105,'Alt Platform Ellipsoid Height'); S(106,'Operational Base'); S(107,'Secondary Operational Base'); S(108,'Platform Heading North'); S(109,'Platform Pitch North'); S(110,'Platform Roll North'); S(111,'Platform Ang Rate Roll'); S(112,'Platform Ang Rate Pitch'); S(113,'Platform Ang Rate Yaw'); S(114,'Platform Ang Accel Roll'); S(115,'Platform Ang Accel Pitch'); S(116,'Platform Ang Accel Yaw'); S(117,'Center FOV Latitude'); S(118,'Center FOV Longitude'); S(119,'Center FOV Elevation'); S(120,'Corner Latitude Point 1'); S(121,'Corner Longitude Point 1'); S(122,'Corner Latitude Point 2'); S(123,'Corner Longitude Point 2'); S(124,'Corner Latitude Point 3'); S(125,'Corner Longitude Point 3'); S(126,'Corner Latitude Point 4'); S(127,'Corner Longitude Point 4'); S(128,'Platform Ground Track Angle'); S(129,'Velocity North'); S(130,'Velocity East'); S(131,'Velocity Down'); S(132,'Sensor Relative Elevation Angle'); S(133,'Sensor Relative Azimuth Angle'); S(134,'Sensor Relative Roll Angle'); S(135,'Platform True Airspeed 2'); S(136,'Platform Indicated Airspeed 2'); S(137,'Platform Wind Direction'); S(138,'Platform Wind Speed'); S(139,'Static Pressure'); S(140,'Dynamic Pressure'); S(141,'Angle of Attack 2'); S(142,'Side Slip Angle 2'); S(143,'MIIS Id 2'); return N; })();
+
+var TYPE_HINTS={1:'u16',2:'u64',3:'string',4:'string',5:'u16',6:'i16',7:'i16',10:'string',11:'string',12:'string',30:'i32',31:'i32',32:'i16',39:'string',72:'string'};
+function readByType(bytes,type){ if(type==='u16'||type==='u32'||type==='u64') return readUIntBE(bytes); if(type==='i16'||type==='i32') return readIntBE(bytes); if(type==='string'){ if(typeof TextDecoder!=='undefined') return new TextDecoder().decode(bytes); var s=''; for(var i=0;i<bytes.length;i++){ s+=String.fromCharCode(bytes[i]); } return s; } return bytes; }
+
+function decodeLocalSetKLV(bytes,opts){ if(!opts) opts={strictBer:true}; var items=[]; var off=0; while(off<bytes.length){ var tag=bytes[off++]; if(off>bytes.length) break; var bl=berLength(bytes,off,opts.strictBer); var length=bl.length; var size=bl.size; off+=size; var end=off+length; if(end>bytes.length) throw new Error('Tag '+tag+' length exceeds buffer'); var val=bytes.slice(off,end); off=end; var name=TAG_NAMES[tag]||('Tag '+tag); var type=TYPE_HINTS[tag]; var parsed= type? readByType(val,type): val; items.push({tag:tag,name:name,length:length,raw:bytesToHex(val),parsed:parsed,type:type||'raw'}); } return {items:items}; }
+
+function render(results){
+  var canvas=document.getElementById('canvas');
+  var ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#0f0';
+  ctx.font='14px monospace';
+  var rows=results.items.slice(0,20);
+  for(var i=0;i<rows.length;i++){
+    var r=rows[i];
+    var parsedStr=(r.type==='raw')? '(raw)' : String(r.parsed);
+    var line= leftPad3(r.tag)+' '+r.name+'  len='+r.length+'  '+parsedStr;
+    ctx.fillText(line,10,22+i*20);
+  }
+  var out=document.getElementById('out');
+  var lines=[];
+  for(var j=0;j<results.items.length;j++){
+    var it=results.items[j];
+    var parsedOut=(it.type==='raw')? '(raw bytes)' : String(it.parsed);
+    lines.push('Tag '+it.tag+' ('+it.name+')');
+    lines.push('  Length: '+it.length);
+    lines.push('  Raw: '+it.raw);
+    lines.push('  Type: '+it.type);
+    lines.push('  Parsed: '+parsedOut);
+    lines.push('');
+  }
+  out.textContent = lines.join("\n");
+}
+
+function doDecode(){
+  try{
+    var hex=document.getElementById('hexIn').value;
+    var bytes=hexToBytes(hex);
+    var strictBer=document.getElementById('strictBer').checked;
+    var results=decodeLocalSetKLV(bytes,{strictBer:strictBer});
+    render(results);
+  }catch(e){
+    document.getElementById('out').textContent='Error: '+e.message;
+  }
+}
+
+document.getElementById('btnDecode').addEventListener('click',doDecode);
+window.addEventListener('load',doDecode);
+</script>
+</body>
+</html>
